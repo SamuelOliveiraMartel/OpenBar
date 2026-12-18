@@ -33,9 +33,9 @@ The offline command decodes an already captured Yahoo chart response without fet
 
 ```sh
 cd work
-go run ./cmd/yahoo-research -ticker TQGD.TO -captured-at 2026-12-18T12:00:00Z /path/outside/repository/response.json
+go run ./cmd/yahoo-research -ticker TQGD.TO -interval 1h -captured-at 2026-12-18T12:00:00Z /path/outside/repository/response.json
 ```
 
 Use the actual response capture time, not the file-reading time. Keep response files outside the repository. The output is a separate Yahoo research snapshot, not the active chart or MCP bars. Matching tickers or times do not establish that it came from the same response as the chart. Each raw row has its open time in Unix milliseconds, nullable volume, availability reason, and the current session filter decision before aggregation or quote folding. Unknown means the filter decision cannot be determined from a response the chart would parse. Price-invalid rows have unknown filter decisions. Numeric zero means Yahoo supplied zero; it does not establish the reason, accuracy, or absence of trading. No volume totals are calculated. Source accuracy, delay, freshness, completion and independence are not verified.
 
-The ticker and capture time are supplied by the user and are not verified against the response. Session decisions describe the current volume-based filter only, conditional on the requested granularity and other chart-parser preconditions being satisfied. They do not guarantee a row appears in the final chart.
+The ticker, requested Yahoo response interval, and capture time are supplied by the user; the ticker and capture time are not verified against the response. Use the interval requested from Yahoo, which may differ from a grouped chart interval. The decoder requires a supported interval and rejects missing or mismatched response granularity, treating 60m and 1h as equivalent. Session decisions describe the current volume-based filter only, conditional on other chart-parser preconditions being satisfied. They do not guarantee a row appears in the final chart.

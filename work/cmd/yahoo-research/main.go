@@ -12,10 +12,11 @@ import (
 
 func main() {
 	ticker := flag.String("ticker", "", "Yahoo ticker")
+	interval := flag.String("interval", "", "requested Yahoo response interval")
 	captured := flag.String("captured-at", "", "capture time in RFC3339 with timezone")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: yahoo-research -ticker TICKER -captured-at RFC3339 response.json")
+		fmt.Fprintln(os.Stderr, "usage: yahoo-research -ticker TICKER -interval INTERVAL -captured-at RFC3339 response.json")
 		os.Exit(2)
 	}
 	t, err := time.Parse(time.RFC3339, *captured)
@@ -28,7 +29,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	snapshot, err := market.DecodeYahooVolumeSnapshot(body, *ticker, t)
+	snapshot, err := market.DecodeYahooVolumeSnapshot(body, *ticker, *interval, t)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

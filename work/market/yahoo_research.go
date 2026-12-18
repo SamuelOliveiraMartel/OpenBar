@@ -12,6 +12,7 @@ import (
 type YahooVolumeSnapshot struct {
 	Kind       string           `json:"kind"`
 	Ticker     string           `json:"yahoo_ticker"`
+	Interval   string           `json:"requested_interval"`
 	CapturedAt time.Time        `json:"captured_at"`
 	Rows       []YahooVolumeRow `json:"rows"`
 }
@@ -23,15 +24,19 @@ type YahooVolumeRow struct {
 }
 
 // DecodeYahooVolumeSnapshot consumes a captured response; it performs no requests.
-func DecodeYahooVolumeSnapshot(body []byte, ticker string, captured time.Time) (YahooVolumeSnapshot, error) {
+func DecodeYahooVolumeSnapshot(body []byte, ticker, interval string, captured time.Time) (YahooVolumeSnapshot, error) {
 	if ticker == "" || captured.IsZero() {
 		return YahooVolumeSnapshot{}, fmt.Errorf("ticker and capture time are required")
+	}
+	if granularity(interval) == 0 {
+		return YahooVolumeSnapshot{}, fmt.Errorf("valid requested Yahoo interval is required")
 	}
 	var r struct {
 		Chart struct {
 			Result []struct {
 				Meta struct {
-					Sessions json.RawMessage `json:"tradingPeriods"`
+					Sessions    json.RawMessage `json:"tradingPeriods"`
+					Granularity string          `json:"dataGranularity"`
 				} `json:"meta"`
 				Timestamp  []int64 `json:"timestamp"`
 				Indicators struct {
@@ -54,6 +59,9 @@ func DecodeYahooVolumeSnapshot(body []byte, ticker string, captured time.Time) (
 		return YahooVolumeSnapshot{}, fmt.Errorf("unexpected chart shape")
 	}
 	res := r.Chart.Result[0]
+	if !sameSize(res.Meta.Granularity, interval) {
+		return YahooVolumeSnapshot{}, fmt.Errorf("asked for %s bars, got %s", interval, res.Meta.Granularity)
+	}
 	q := res.Indicators.Quote[0]
 	var values []json.RawMessage
 	arrayStatus := ""
@@ -64,7 +72,7 @@ func DecodeYahooVolumeSnapshot(body []byte, ticker string, captured time.Time) (
 	}
 	sessions := tradingPeriods(res.Meta.Sessions)
 	j := 0
-	out := YahooVolumeSnapshot{Kind: "yahoo_volume_research_snapshot", Ticker: ticker, CapturedAt: captured.UTC(), Rows: make([]YahooVolumeRow, 0, len(res.Timestamp))}
+	out := YahooVolumeSnapshot{Kind: "yahoo_volume_research_snapshot", Ticker: ticker, Interval: interval, CapturedAt: captured.UTC(), Rows: make([]YahooVolumeRow, 0, len(res.Timestamp))}
 	// Any invalid entry makes parseChart reject the entire response.
 	invalid := arrayStatus == "invalid_array"
 	for _, v := range values {

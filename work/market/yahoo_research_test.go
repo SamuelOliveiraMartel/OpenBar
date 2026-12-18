@@ -23,7 +23,7 @@ func TestYahooVolumeResearch(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := fmt.Sprintf(`{"chart":{"result":[{"meta":{"dataGranularity":"1h","tradingPeriods":[[{"start":7200,"end":10800}]]},"timestamp":[3600],"indicators":{"quote":[{"open":[1],"high":[1],"low":[1],"close":[1]%s}]}}]}}`, tc.vol)
-			s, e := DecodeYahooVolumeSnapshot([]byte(body), "TQGD.TO", time.Unix(100, 0))
+			s, e := DecodeYahooVolumeSnapshot([]byte(body), "TQGD.TO", "1h", time.Unix(100, 0))
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -45,7 +45,7 @@ func TestYahooResearchFilterAndChartIndependence(t *testing.T) {
 		t.Fatal(err)
 	}
 	capture := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	s, err := DecodeYahooVolumeSnapshot(body, "TQGD.TO", capture)
+	s, err := DecodeYahooVolumeSnapshot(body, "TQGD.TO", "1h", capture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestYahooResearchFilterAndChartIndependence(t *testing.T) {
 		}
 	}
 	bad := bytes.Replace(body, []byte(`"volume":[0,null,0,9,1]`), []byte(`"volume":[0,null,0,9,"bad"]`), 1)
-	s, err = DecodeYahooVolumeSnapshot(bad, "TQGD.TO", capture)
+	s, err = DecodeYahooVolumeSnapshot(bad, "TQGD.TO", "1h", capture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,5 +95,36 @@ func TestYahooResearchFilterAndChartIndependence(t *testing.T) {
 	}
 	if _, err = parseChart(bad, "1h"); err == nil {
 		t.Fatal("chart accepted malformed volume")
+	}
+}
+
+func TestYahooResearchIntervalValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, requested, response string
+		wantErr                   bool
+	}{
+		{"matching", "1h", "1h", false},
+		{"hour alias response", "1h", "60m", false},
+		{"hour alias request", "60m", "1h", false},
+		{"mismatch", "1h", "1d", true},
+		{"empty response", "1h", "", true},
+		{"missing response", "1h", "<missing>", true},
+		{"missing request", "", "1h", true},
+		{"invalid request", "bogus", "bogus", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			meta := fmt.Sprintf(`"dataGranularity":%q`, tc.response)
+			if tc.response == "<missing>" {
+				meta = ""
+			}
+			body := fmt.Sprintf(`{"chart":{"result":[{"meta":{%s},"timestamp":[3600],"indicators":{"quote":[{"open":[1],"high":[1],"low":[1],"close":[1],"volume":[0]}]}}]}}`, meta)
+			snapshot, err := DecodeYahooVolumeSnapshot([]byte(body), "TEST", tc.requested, time.Unix(100, 0))
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error = %v, want error %v", err, tc.wantErr)
+			}
+			if !tc.wantErr && (snapshot.Interval != tc.requested || len(snapshot.Rows) != 1 || snapshot.Rows[0].SessionFilter != "retained") {
+				t.Fatalf("snapshot: %+v", snapshot)
+			}
+		})
 	}
 }
