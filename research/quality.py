@@ -60,11 +60,14 @@ def assess(snapshot, received_at):
         flags.append({'code': code, 'meaning': MESSAGES[code], **details})
 
     identity_matches = True
+    inconsistent = False
     for key in ('symbol', 'interval'):
         a, b = state.get(key), data.get(key)
         if not isinstance(a, str) or not a.strip() or not isinstance(b, str) or not b.strip() or a != b:
             flag('identity_mismatch', field=key)
             identity_matches = False
+            if isinstance(a, str) and a.strip() and isinstance(b, str) and b.strip() and a != b:
+                inconsistent = True
     replay = state.get('replayActive')
     if replay is True:
         flag('replay_active')
@@ -73,10 +76,13 @@ def assess(snapshot, received_at):
     bars = data['bars']
     if not count(data.get('count')) or data['count'] != len(bars):
         flag('count_mismatch')
+        if count(data.get('count')):
+            inconsistent = True
     if not count(state.get('barCount')):
         flag('state_count_unknown')
     elif state['barCount'] < len(bars):
         flag('state_count_mismatch')
+        inconsistent = True
     if not bars:
         flag('no_bars')
     prior = None
@@ -129,6 +135,8 @@ def assess(snapshot, received_at):
         'assessed_at_utc': received_at.isoformat().replace('+00:00', 'Z'),
         'symbol': state['symbol'] if identity_matches else None,
         'interval': state['interval'] if identity_matches else None,
+        'snapshot_consistency': 'inconsistent' if inconsistent else 'unverified',
+        'snapshot_consistency_note': 'The separate calls could have observed different charts; matching values cannot verify consistency.',
         'observed_count': len(bars),
         'usable_data_certified': False,
         'flags': flags,

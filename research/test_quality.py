@@ -24,6 +24,33 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_snapshot_consistency(self):
+        report = self.report(sample())
+        self.assertEqual(report['snapshot_consistency'], 'unverified')
+        self.assertIn('could have observed different charts', report['snapshot_consistency_note'])
+        for field in ('symbol', 'interval'):
+            data = sample()
+            data['bars'][field] = 'different'
+            report = self.report(data)
+            self.assertEqual(report['snapshot_consistency'], 'inconsistent')
+            self.assertIn(field, [f['field'] for f in report['flags'] if f['code'] == 'identity_mismatch'])
+        for change, expected in ((('bars', 'count', 3), 'count_mismatch'),
+                                 (('state', 'barCount', 1), 'state_count_mismatch')):
+            data = sample()
+            data[change[0]][change[1]] = change[2]
+            report = self.report(data)
+            self.assertEqual(report['snapshot_consistency'], 'inconsistent')
+            self.assertIn(expected, {f['code'] for f in report['flags']})
+        data = sample()
+        del data['state']['barCount']
+        report = self.report(data)
+        self.assertEqual(report['snapshot_consistency'], 'unverified')
+        self.assertIn('state_count_unknown', {f['code'] for f in report['flags']})
+        for section, key, value in (('bars', 'count', 'bad'), ('state', 'symbol', None)):
+            data = sample()
+            data[section][key] = value
+            self.assertEqual(self.report(data)['snapshot_consistency'], 'unverified')
+
     def test_replay_status(self):
         for value, expected in ((True, 'replay_active'), (False, None),
                                 (None, 'replay_unknown'), ('false', 'replay_unknown'),
