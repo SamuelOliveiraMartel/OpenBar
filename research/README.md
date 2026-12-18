@@ -26,3 +26,16 @@ The MCP responses do not establish upstream source, freshness, quote delay, adju
 Run `python research/memo.py path/to/snapshot.json` (or pipe a snapshot to `python research/memo.py -`). The JSON memo includes the quality report, a fixed hypothesis that the most recent completed close exceeds the preceding completed close, observed close values, evidence for and against, invalidation, missing validation, and a cautious outcome. Empty evidence lists mean no evidence was observed in that direction, not that the opposite has been independently verified.
 
 The newest candle is always excluded because completion is unknown. The comparison requires two earlier candles and does not certify that they are complete. Replay active or unknown, identity or count concerns, malformed candles, unreliable ordering, and future timestamps prevent the comparison. Source, freshness, delay, adjustments, completion, and consistency between calls remain unverified even when the observed comparison supports the hypothesis. `investigate further` and `wait` describe research follow-up, not trading advice. A verified close at or below the preceding verified close would invalidate the hypothesis for that snapshot. Two closes alone do not establish a persistent pattern. Keep snapshots and generated reports outside version control.
+
+## Yahoo raw volume research snapshot
+
+The offline command decodes an already captured Yahoo chart response without fetching data:
+
+```sh
+cd work
+go run ./cmd/yahoo-research -ticker TQGD.TO -captured-at 2026-12-18T12:00:00Z /path/outside/repository/response.json
+```
+
+Use the actual response capture time, not the file-reading time. Keep response files outside the repository. The output is a separate Yahoo research snapshot, not the active chart or MCP bars. Matching tickers or times do not establish that it came from the same response as the chart. Each raw row has its open time in Unix milliseconds, nullable volume, availability reason, and the current session filter decision before aggregation or quote folding. Unknown means the filter decision cannot be determined from a response the chart would parse. Price-invalid rows have unknown filter decisions. Numeric zero means Yahoo supplied zero; it does not establish the reason, accuracy, or absence of trading. No volume totals are calculated. Source accuracy, delay, freshness, completion and independence are not verified.
+
+The ticker and capture time are supplied by the user and are not verified against the response. Session decisions describe the current volume-based filter only, conditional on the requested granularity and other chart-parser preconditions being satisfied. They do not guarantee a row appears in the final chart.
