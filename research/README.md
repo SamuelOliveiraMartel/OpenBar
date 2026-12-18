@@ -1,0 +1,19 @@
+# OpenBar chart-data quality research
+
+This offline, research-only tool checks a snapshot of the active chart. It makes no network requests, does not certify data as usable, and makes no trading decisions. Python 3 is the only requirement.
+
+## Capture and inspect
+
+1. In a local Codex session with the `openbar` MCP server connected, ask Codex to call `chart_state` and `chart_bars` close together, without changing the chart. Choose a `chart_bars` limit appropriate for the research. The calls are separate, so a chart change between them can invalidate the snapshot.
+2. Save the **structured result objects**, not the surrounding MCP response envelopes, as a UTF-8 JSON file outside the repository. Use this shape, substituting the complete objects returned by the tools:
+
+   ```json
+   {"state": {"symbol": "TSX:TQGD", "interval": "1h", "barCount": 1}, "bars": {"symbol": "TSX:TQGD", "interval": "1h", "count": 1, "bars": [{"t": 1700000000000, "o": 10, "h": 11, "l": 9, "c": 10, "v": 0}]}}
+   ```
+
+3. From the repository root run `python research/quality.py path/to/snapshot.json`. Alternatively pipe JSON to `python research/quality.py -`. The output is JSON. Each flag includes a meaning and, where applicable, the zero-based candle index. A malformed snapshot exits with status 2; findings themselves do not produce a nonzero exit status.
+4. Run `python -m unittest discover -s research -p "test_*.py"` for deterministic offline tests.
+
+The report checks identity and counts, timestamps, ordering, duplicate candles, OHLC relationships and volume. `barCount` may exceed the returned count because the bars tool returns only the newest requested subset. The latest candle is excluded because completion is unknown; if ordering or timestamps are invalid, the latest cannot be identified and none is designated complete. Other flagged candles are not certified or filtered. A zero volume does not establish its cause.
+
+The MCP responses do not establish upstream source, freshness, quote delay, adjustments or completion. A candle's open time is not a quote timestamp. Validate these independently with suitable source metadata, an exchange calendar and authoritative data before drawing conclusions. No comparison with an exchange is performed. Keep snapshots and reports containing private information outside version control and respect provider terms.
