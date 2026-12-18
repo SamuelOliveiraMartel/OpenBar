@@ -102,6 +102,7 @@ var searchVenues = []struct {
 	{option{"GFEX", "广期所"}, "futures"},
 	{option{"INE", "上期能源"}, "futures"},
 	{option{"US", "美股"}, "us"},
+	{option{"TSX", "TSX"}, "tsx"},
 	{option{"CBOE", "Cboe"}, "us"},
 	{option{"SSE", "上交所"}, "cn"},
 	{option{"SZSE", "深交所"}, "cn"},

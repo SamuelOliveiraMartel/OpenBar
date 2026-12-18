@@ -312,3 +312,14 @@ func (in Instrument) starts(step time.Duration, n int) []time.Duration {
 	}
 	return every
 }
+
+var toronto = zone("America/Toronto", -5)
+
+func tsxInstrument(id string) (Instrument, bool) {
+	code, ok := strings.CutPrefix(id, "TSX:")
+	if !ok || code == "" || strings.Trim(code, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") != "" ||
+		strings.HasPrefix(code, "-") || strings.HasSuffix(code, "-") {
+		return Instrument{}, false
+	}
+	return Instrument{ID: id, Code: code, Ticker: code + ".TO", Venue: "TSX", Loc: toronto, Opens: hm(9, 30)}, true
+}

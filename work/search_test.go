@@ -151,19 +151,40 @@ func TestSearchShowsAtOnce(t *testing.T) {
 	if !symbolRowShown(t, a, tt, "US:NVDA") {
 		t.Fatal("NVIDIA is not in the results at once")
 	}
-	// Long enough for a search of Yahoo's, a moment after the typing, to come.
-	for end := time.After(60 * time.Millisecond); ; {
+	// The US listing is immediate while Yahoo checks for Toronto listings.
+	deadline := time.After(2 * time.Second)
+	for a.usFound["nvd"] == nil {
 		select {
 		case f := <-queue:
 			f()
-			continue
-		case <-end:
+		case <-deadline:
+			t.Fatal("Yahoo search did not complete")
 		}
-		break
 	}
 	tt.Frame()
-	if searches.Load() != 0 {
-		t.Fatalf("%d searches of Yahoo's", searches.Load())
+	if searches.Load() != 1 {
+		t.Fatalf("Yahoo searches = %d, want 1", searches.Load())
 	}
 	shot(t, tt, "search-nvd")
+}
+
+func TestTorontoSearchWithUSDirectory(t *testing.T) {
+	a := testApp()
+	a.us.list = []market.Instrument{{ID: "US:BAM", Code: "BAM"}}
+	in, ok := market.InstrumentOf("TSX:BAM")
+	if !ok {
+		t.Fatal("missing Toronto instrument")
+	}
+	for _, query := range []string{"BAM", "BAM.TO", "TSX:BAM"} {
+		a.usFound[query] = []market.Instrument{in}
+		hits := a.findings(query, 10)
+		var toronto, us bool
+		for _, hit := range hits {
+			toronto = toronto || hit.Symbol == "TSX:BAM"
+			us = us || hit.Symbol == "US:BAM"
+		}
+		if !toronto || us != (query == "BAM") {
+			t.Errorf("%q: %v", query, hits)
+		}
+	}
 }

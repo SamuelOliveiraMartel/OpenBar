@@ -110,7 +110,7 @@ type application struct {
 	qb        searchBox       // the box's caret, selection and composition
 	stopWatch context.CancelFunc
 	icons     icons                          // the coins' icons
-	usFound   map[string][]market.Instrument // Yahoo's answers for US stocks, by query, until usList is in
+	usFound   map[string][]market.Instrument // Yahoo's US and Toronto stock results, by query
 	usNames   map[string]string              // the stocks' names, from those answers
 	usAsking  string                         // the query being asked
 	zhFound   map[string][]market.Instrument // what Eastmoney's search found for queries in Chinese, by query
@@ -1121,13 +1121,23 @@ func (a *application) foundFor(query string) *foundCache {
 	return f
 }
 
-// stocksFor is the US stocks the search looks through: Nasdaq's list, or
-// until it is in, the popular ones and what Yahoo found for q.
+// stocksFor combines the US directory with Toronto results from Yahoo.
+// Before the US directory loads, Yahoo results also supplement popular US listings.
 func (a *application) stocksFor(q string) []market.Instrument {
-	if a.us.list != nil {
-		return a.us.list
+	var us, toronto []market.Instrument
+	for _, in := range a.usFound[q] {
+		if in.Venue == "TSX" {
+			toronto = append(toronto, in)
+		} else {
+			us = append(us, in)
+		}
 	}
-	return market.WithPopular(slices.Clone(a.usFound[q]))
+	if a.us.list != nil {
+		us = a.us.list
+	} else {
+		us = market.WithPopular(us)
+	}
+	return slices.Concat(us, toronto)
 }
 
 // loadSymbolInfoCache puts yesterday's price steps in place before the first
@@ -1364,7 +1374,7 @@ func (a *application) loadBiquote() {
 // typing stops, while Nasdaq's list is not in. Answers are kept by query.
 func (a *application) searchUS(query string) {
 	q := strings.TrimSpace(query)
-	if q == "" || a.us.list != nil || a.usFound[q] != nil || a.usAsking == q {
+	if q == "" || a.usFound[q] != nil || a.usAsking == q {
 		return
 	}
 	a.usAsking = q

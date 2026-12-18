@@ -670,6 +670,9 @@ func searchAll(query string, pairs []market.Ticker, futures, stocks, found []mar
 	// A future's or a stock's: by its code, its Chinese names, its name.
 	marketRank := func(in market.Instrument, zh string) int {
 		r := rankOf(in.Code)
+		if in.Venue == "TSX" && (q == norm.Replace(in.Ticker) || q == norm.Replace(in.ID)) {
+			return 0
+		}
 		for _, a := range strings.Fields(zh) {
 			a = strings.ToUpper(a)
 			switch {
