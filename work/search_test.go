@@ -167,3 +167,24 @@ func TestSearchShowsAtOnce(t *testing.T) {
 	}
 	shot(t, tt, "search-nvd")
 }
+
+func TestTorontoSearchWithUSDirectory(t *testing.T) {
+	a := testApp()
+	a.us.list = []market.Instrument{{ID: "US:BAM", Code: "BAM"}}
+	in, ok := market.InstrumentOf("TSX:BAM")
+	if !ok {
+		t.Fatal("missing Toronto instrument")
+	}
+	for _, query := range []string{"BAM", "BAM.TO", "TSX:BAM"} {
+		a.usFound[query] = []market.Instrument{in}
+		hits := a.findings(query, 10)
+		var toronto, us bool
+		for _, hit := range hits {
+			toronto = toronto || hit.Symbol == "TSX:BAM"
+			us = us || hit.Symbol == "US:BAM"
+		}
+		if !toronto || us != (query == "BAM") {
+			t.Errorf("%q: %v", query, hits)
+		}
+	}
+}

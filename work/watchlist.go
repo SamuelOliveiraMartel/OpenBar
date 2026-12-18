@@ -23,7 +23,7 @@ import (
 type watchSection struct{ key, label string }
 
 // sections are the markets the watchlist parts, in their first order.
-var sections = []watchSection{{"crypto", "加密货币"}, {"perp", "永续合约"}, {"futures", "期货"}, {"fx", "外汇"}, {"us", "美股"},
+var sections = []watchSection{{"crypto", "加密货币"}, {"perp", "永续合约"}, {"futures", "期货"}, {"fx", "外汇"}, {"us", "美股"}, {"tsx", "TSX"},
 	{"cn", "A股"}, {"hk", "港股"}, {"kr", "韩股"}, {"jp", "日股"}, {"in", "印股"}, {"br", "巴西股"}, {"uk", "英股"}}
 
 // indexSections are the sections of the indices named on TradingView's TVC:
@@ -45,6 +45,8 @@ func sectionOf(sym string) string {
 		return "futures"
 	case strings.HasPrefix(sym, "FX:"):
 		return "fx"
+	case strings.HasPrefix(sym, "TSX:"):
+		return "tsx"
 	case strings.HasPrefix(sym, "US:"), strings.HasPrefix(sym, "CBOE:"):
 		return "us"
 	case strings.HasPrefix(sym, "SSE:"), strings.HasPrefix(sym, "SZSE:"):

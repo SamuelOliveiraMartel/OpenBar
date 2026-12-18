@@ -501,8 +501,7 @@ func TestParseSpark(t *testing.T) {
 	}
 }
 
-// The search keeps stocks and ETFs listed in New York, not the same company
-// elsewhere, its futures or tokens.
+// Search keeps US and Toronto listings distinct and excludes futures and tokens.
 func TestParseSearch(t *testing.T) {
 	body := []byte(`{"quotes":[
 		{"symbol":"AAPL","quoteType":"EQUITY","exchange":"NMS","shortname":"Apple Inc.","longname":"Apple Inc."},
@@ -520,7 +519,7 @@ func TestParseSearch(t *testing.T) {
 	for _, in := range got {
 		ids = append(ids, in.ID)
 	}
-	if want := []string{"US:AAPL", "US:BRK-B", "US:QQQ"}; !slices.Equal(ids, want) || got[0].Name != "Apple Inc." || got[1].Ticker != "BRK-B" {
+	if want := []string{"US:AAPL", "TSX:AAPL", "US:BRK-B", "US:QQQ"}; !slices.Equal(ids, want) || got[0].Name != "Apple Inc." || got[2].Ticker != "BRK-B" {
 		t.Fatalf("got %+v", got)
 	}
 }
@@ -783,5 +782,66 @@ func TestParseChartCloseOnlyRows(t *testing.T) {
 	}
 	if n := len(weeks.Bars); n != 1 || weeks.Bars[0].L != 38.86 || weeks.Bars[0].C != 38.91 {
 		t.Fatalf("weeks: %+v", weeks.Bars)
+	}
+}
+
+func TestTorontoYahoo(t *testing.T) {
+	history := &fakeYahoo{first: time.Now().Add(-400 * day)}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/finance/search" {
+			ticker := r.URL.Query().Get("q")
+			if !strings.HasSuffix(ticker, ".TO") {
+				t.Errorf("expected Yahoo Toronto ticker, got %q", ticker)
+			}
+			fmt.Fprintf(w, `{"quotes":[{"symbol":%q,"exchange":"TOR","quoteType":"ETF"},{"symbol":"QQQ","exchange":"NGM","quoteType":"ETF"}]}`, ticker)
+			return
+		}
+		if !strings.HasSuffix(r.URL.Path, ".TO") || r.URL.Query().Has("includePrePost") {
+			t.Errorf("unexpected Toronto request: %s", r.URL)
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("range") == "1d" {
+			fmt.Fprint(w, `{"chart":{"result":[{"meta":{"currency":"CAD","priceHint":2}}]}}`)
+			return
+		}
+		history.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	y := Yahoo{HTTP: server.Client(), Base: server.URL, ETH: true}
+	for _, code := range []string{"XEQT", "XEI", "ZRE", "ZDV", "TQGD", "BAM", "RCI-B"} {
+		t.Run(code, func(t *testing.T) {
+			id := "TSX:" + code
+			found, err := y.Search(context.Background(), id)
+			if err != nil || len(found) != 1 || found[0].ID != id {
+				t.Fatalf("search: %v, %v", found, err)
+			}
+			in, ok := InstrumentOf(id)
+			if !ok || !IsYahoo(id) || in.Ticker != code+".TO" || in.Loc.String() != "America/Toronto" {
+				t.Fatalf("instrument: %+v", in)
+			}
+			for _, test := range []struct {
+				month   time.Month
+				utcHour int
+			}{{time.January, 14}, {time.July, 13}} {
+				at := time.Date(2026, test.month, 6, 18, 0, 0, 0, time.UTC)
+				want := time.Date(2026, test.month, 6, test.utcHour, 30, 0, 0, time.UTC)
+				if got := in.SessionStart(at.UnixMilli()); got != want.UnixMilli() {
+					t.Errorf("open = %v, want %v", time.UnixMilli(got), want)
+				}
+			}
+			symbols, err := y.Symbols(context.Background(), id)
+			if err != nil || len(symbols) != 1 || symbols[0].Quote != "CAD" {
+				t.Fatalf("metadata: %v, %v", symbols, err)
+			}
+			bars, err := y.Klines(context.Background(), id, "1d", 0, 5)
+			if err != nil || len(bars) != 5 {
+				t.Fatalf("daily history: %v, %v", bars, err)
+			}
+			bars, err = y.Klines(context.Background(), id, "1h", 0, 5)
+			if err != nil || len(bars) != 5 {
+				t.Fatalf("intraday history: %v, %v", bars, err)
+			}
+		})
 	}
 }

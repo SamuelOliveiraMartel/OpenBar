@@ -168,6 +168,9 @@ func future(code, name, pinyin string, tick float64) Instrument {
 // future, a US stock, a Korean, a Japanese or an Indian one, the VIX, the
 // Nikkei 225 or a currency pair.
 func IsYahoo(id string) bool {
+	if _, ok := tsxInstrument(id); ok {
+		return true
+	}
 	for _, p := range []string{"CME:", "US:", "KRX:", "TSE:", "NSE:", "BSE:", "CBOE:", "TVC:", "FX:", "BMFBOVESPA:"} {
 		if strings.HasPrefix(id, p) {
 			return true
@@ -178,6 +181,9 @@ func IsYahoo(id string) bool {
 
 // InstrumentOf is the market OpenBar names id.
 func InstrumentOf(id string) (Instrument, bool) {
+	if in, ok := tsxInstrument(id); ok {
+		return in, true
+	}
 	if code, ok := strings.CutPrefix(id, "US:"); ok && code != "" {
 		// A cent, until Symbols reads the stock's own (a hundredth of one under a dollar).
 		return Instrument{ID: id, Code: code, Ticker: code, Tick: 0.01}, true
@@ -698,6 +704,9 @@ func (y Yahoo) symbols(ctx context.Context, names ...string) ([]Symbol, error) {
 			if err != nil {
 				return nil, fmt.Errorf("yahoo %s: %w", in.Code, err)
 			}
+			if in.Venue == "TSX" {
+				s.Quote = m.Currency
+			}
 			s.Desc = cmp.Or(in.Name, m.Long, m.Short) // the VIX keeps its Chinese name
 			s.Tick = math.Pow(10, -float64(cmp.Or(m.PriceHint, 2)))
 			if (in.Loc == seoul || in.Loc == tokyo) && !in.Index { // won and yen, which Yahoo gives two decimals
@@ -710,6 +719,7 @@ func (y Yahoo) symbols(ctx context.Context, names ...string) ([]Symbol, error) {
 }
 
 type yahooMeta struct {
+	Currency  string `json:"currency"`
 	Short     string `json:"shortName"`
 	Long      string `json:"longName"`
 	PriceHint int    `json:"priceHint"`
@@ -921,6 +931,14 @@ func (y Yahoo) Watch(ctx context.Context, symbols []string, fn func(Ticker)) err
 var usExchanges = map[string]bool{"NMS": true, "NGM": true, "NCM": true, "NYQ": true, "ASE": true, "PCX": true, "BTS": true}
 
 func (y Yahoo) Search(ctx context.Context, query string) ([]Instrument, error) {
+	explicit := strings.ToUpper(strings.TrimSpace(query))
+	if code, ok := strings.CutSuffix(explicit, ".TO"); ok {
+		explicit = "TSX:" + code
+	}
+	if in, ok := tsxInstrument(explicit); ok {
+		found, err := y.search(ctx, in.Ticker)
+		return slices.DeleteFunc(found, func(hit Instrument) bool { return hit.ID != in.ID }), err
+	}
 	if y.onBackup() && y.Backup != nil {
 		return y.Backup.Search(ctx, query)
 	}
@@ -935,7 +953,7 @@ func (y Yahoo) Search(ctx context.Context, query string) ([]Instrument, error) {
 	return got, err
 }
 
-// search finds US stocks and ETFs by symbol or name.
+// search finds US and Toronto stocks and ETFs by symbol or name.
 func (y Yahoo) search(ctx context.Context, query string) ([]Instrument, error) {
 	q := url.Values{"q": {query}, "quotesCount": {"12"}, "newsCount": {"0"}, "listsCount": {"0"}}
 	base := y.base()
@@ -964,7 +982,19 @@ func parseSearch(body []byte) ([]Instrument, error) {
 	}
 	var out []Instrument
 	for _, q := range r.Quotes {
-		if (q.Type != "EQUITY" && q.Type != "ETF") || !usExchanges[q.Exchange] || q.Symbol == "" || strings.ContainsAny(q.Symbol, ".=^") {
+		if q.Type != "EQUITY" && q.Type != "ETF" {
+			continue
+		}
+		if q.Exchange == "TOR" {
+			if code, ok := strings.CutSuffix(q.Symbol, ".TO"); ok {
+				if in, ok := tsxInstrument("TSX:" + code); ok {
+					in.Name = strings.TrimSpace(cmp.Or(q.Long, q.Short))
+					out = append(out, in)
+				}
+			}
+			continue
+		}
+		if !usExchanges[q.Exchange] || q.Symbol == "" || strings.ContainsAny(q.Symbol, ".=^") {
 			continue
 		}
 		out = append(out, Instrument{ID: "US:" + q.Symbol, Code: q.Symbol, Ticker: q.Symbol, Tick: 0.01, Name: strings.TrimSpace(cmp.Or(q.Long, q.Short))})
