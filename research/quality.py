@@ -9,6 +9,8 @@ import sys
 
 MESSAGES = {
     'identity_mismatch': 'State and bars do not identify the same nonempty market and interval; the snapshot cannot be associated reliably.',
+    'replay_active': 'Bar Replay is active; these historical bars must not be mistaken for the current chart.',
+    'replay_unknown': 'Bar Replay status is missing or invalid; the snapshot may contain historical replay data.',
     'count_mismatch': 'The returned count does not match the number of bars.',
     'state_count_mismatch': 'The chart state reports fewer bars than were returned; the chart may have changed between calls.',
     'state_count_unknown': 'The chart state does not provide a valid bar count, so its consistency cannot be checked.',
@@ -57,10 +59,17 @@ def assess(snapshot, received_at):
     def flag(code, **details):
         flags.append({'code': code, 'meaning': MESSAGES[code], **details})
 
+    identity_matches = True
     for key in ('symbol', 'interval'):
         a, b = state.get(key), data.get(key)
         if not isinstance(a, str) or not a.strip() or not isinstance(b, str) or not b.strip() or a != b:
             flag('identity_mismatch', field=key)
+            identity_matches = False
+    replay = state.get('replayActive')
+    if replay is True:
+        flag('replay_active')
+    elif replay is not False:
+        flag('replay_unknown')
     bars = data['bars']
     if not count(data.get('count')) or data['count'] != len(bars):
         flag('count_mismatch')
@@ -118,6 +127,8 @@ def assess(snapshot, received_at):
     return {
         'purpose': 'research_only',
         'assessed_at_utc': received_at.isoformat().replace('+00:00', 'Z'),
+        'symbol': state['symbol'] if identity_matches else None,
+        'interval': state['interval'] if identity_matches else None,
         'observed_count': len(bars),
         'usable_data_certified': False,
         'flags': flags,

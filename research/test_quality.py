@@ -8,7 +8,7 @@ SCRIPT = pathlib.Path(__file__).with_name('quality.py')
 
 
 def sample():
-    return {'state': {'symbol': 'TSX:TQGD', 'interval': '1h', 'barCount': 10}, 'bars': {
+    return {'state': {'symbol': 'TSX:TQGD', 'interval': '1h', 'barCount': 10, 'replayActive': False}, 'bars': {
         'symbol': 'TSX:TQGD', 'interval': '1h', 'count': 2,
         'bars': [{'t': 1700000000000, 'o': 25.95, 'h': 25.97, 'l': 25.93, 'c': 25.96, 'v': 0},
                  {'t': 1700003600000, 'o': 26.0, 'h': 26.1, 'l': 25.9, 'c': 26.0, 'v': 100}]}}
@@ -23,6 +23,31 @@ class QualityTests(unittest.TestCase):
         result = run(json.dumps(snapshot))
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def test_replay_status(self):
+        for value, expected in ((True, 'replay_active'), (False, None),
+                                (None, 'replay_unknown'), ('false', 'replay_unknown'),
+                                (0, 'replay_unknown')):
+            with self.subTest(value=value):
+                data = sample()
+                data['state']['replayActive'] = value
+                codes = {f['code'] for f in self.report(data)['flags']}
+                self.assertEqual(codes & {'replay_active', 'replay_unknown'}, {expected} if expected else set())
+        data = sample()
+        del data['state']['replayActive']
+        self.assertIn('replay_unknown', {f['code'] for f in self.report(data)['flags']})
+
+    def test_identity_is_reported_only_when_both_fields_match(self):
+        report = self.report(sample())
+        self.assertEqual((report['symbol'], report['interval']), ('TSX:TQGD', '1h'))
+        for field in ('symbol', 'interval'):
+            with self.subTest(field=field):
+                data = sample()
+                data['bars'][field] = 'different'
+                report = self.report(data)
+                self.assertIsNone(report['symbol'])
+                self.assertIsNone(report['interval'])
+                self.assertIn(field, [f['field'] for f in report['flags'] if f['code'] == 'identity_mismatch'])
 
     def test_zero_volume_unknowns_and_latest(self):
         report = self.report(sample())

@@ -8,12 +8,12 @@ This offline, research-only tool checks a snapshot of the active chart. It makes
 2. Save the **structured result objects**, not the surrounding MCP response envelopes, as a UTF-8 JSON file outside the repository. Use this shape, substituting the complete objects returned by the tools:
 
    ```json
-   {"state": {"symbol": "TSX:TQGD", "interval": "1h", "barCount": 1}, "bars": {"symbol": "TSX:TQGD", "interval": "1h", "count": 1, "bars": [{"t": 1700000000000, "o": 10, "h": 11, "l": 9, "c": 10, "v": 0}]}}
+   {"state": {"symbol": "TSX:TQGD", "interval": "1h", "barCount": 1, "replayActive": false}, "bars": {"symbol": "TSX:TQGD", "interval": "1h", "count": 1, "bars": [{"t": 1700000000000, "o": 10, "h": 11, "l": 9, "c": 10, "v": 0}]}}
    ```
 
 3. From the repository root run `python research/quality.py path/to/snapshot.json`. Alternatively pipe JSON to `python research/quality.py -`. The output is JSON. Each flag includes a meaning and, where applicable, the zero-based candle index. A malformed snapshot exits with status 2; findings themselves do not produce a nonzero exit status.
 4. Run `python -m unittest discover -s research -p "test_*.py"` for deterministic offline tests.
 
-The report checks identity and counts, timestamps, ordering, duplicate candles, OHLC relationships and volume. `barCount` may exceed the returned count because the bars tool returns only the newest requested subset. The latest candle is excluded because completion is unknown; if ordering or timestamps are invalid, the latest cannot be identified and none is designated complete. Other flagged candles are not certified or filtered. A zero volume does not establish its cause.
+The report includes the symbol and interval only when both match across state and bars; otherwise both are null and an identity mismatch is flagged. Matching identities do not certify the data. Active Bar Replay is flagged as historical, and missing or non-boolean replay status is flagged as unknown. The report also checks counts, timestamps, ordering, duplicate candles, OHLC relationships and volume. `barCount` may exceed the returned count because the bars tool returns only the newest requested subset. The latest candle is excluded because completion is unknown; if ordering or timestamps are invalid, the latest cannot be identified and none is designated complete. Other flagged candles are not certified or filtered. A zero volume does not establish its cause.
 
 The MCP responses do not establish upstream source, freshness, quote delay, adjustments or completion. A candle's open time is not a quote timestamp. Validate these independently with suitable source metadata, an exchange calendar and authoritative data before drawing conclusions. No comparison with an exchange is performed. Keep snapshots and reports containing private information outside version control and respect provider terms.
