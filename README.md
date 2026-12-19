@@ -34,6 +34,7 @@
 - [Known Limitations](#known-limitations)
 - [FAQ](#faq)
 - [Development, Testing & Release](#development-testing--release)
+- [Research workflow](#research-workflow)
 - [Acknowledgments & License](#acknowledgments--license)
 
 ---
@@ -253,6 +254,12 @@ Place `.pine` files in `%APPDATA%\OpenBar\indicators` (Windows) or `~/Library/Ap
 
 - **Supported**: `indicator`/`study`, `strategy()` (`strategy.entry`, `strategy.close`, `strategy.close_all`, `strategy.exit`, `strategy.cancel`, `strategy.cancel_all`, sizing/commission/slippage/pyramiding with per-entry-ID lots, `strategy.*` metrics), `input.*`, `var`, `:=`, `if`/`for`/`while`/`switch`, user functions, user-defined types (`type`) and methods (`method`), `x[n]`, `ta.*`, `math.*`, `color.*`, `plot`, `hline`, `fill`, `bgcolor`, `plotshape`, `plotchar`, `plotarrow`, `array.*`, `label`, `line`, `box` (`new`, `delete`, `copy`, `get_*`, `set_*`, styles, extend, arrows, `max_*_count`), `linefill`, `chart.point`, and `request.security` on the chart's own symbol at longer intervals (lookahead, gaps and tuples included).
 - **Not yet supported**: `request.security` on other symbols or shorter intervals, `map`/`matrix`, string arrays, `enum`; `table` and `polyline` are skipped with a notice.
+
+---
+
+## Research workflow
+
+This fork includes offline, research-only tools for chart data-quality review and one preregistered SPY historical hypothesis. The current Task 1 result is **insufficient data**: no independently verified, appropriately licensed historical series and complete exchange-session calendar have been supplied. Synthetic tests verify software mechanics, not strategy performance. The workflow does not recommend trades or place orders. See the [research roadmap](research/ROADMAP.md) for the staged path and current blockers.
 
 ---
 
