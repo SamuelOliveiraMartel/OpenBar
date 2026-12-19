@@ -1,4 +1,4 @@
-﻿# Research Task 1: preregistration
+# Research Task 1: preregistration
 
 Recorded before examining any historical performance. This is research, not a trading recommendation.
 
