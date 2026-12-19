@@ -21,3 +21,7 @@ Report 2020-01-02 through 2022-12-30 as development context and 2023-01-03 throu
 ## Result
 
 Insufficient data. No suitably licensed and independently verified historical series and exchange calendar were supplied. No historical performance was inspected or calculated. Evidence for and against, benchmark return, sample size, drawdown and cost sensitivity are unknown. Synthetic tests demonstrate mechanics only and are not evidence of an edge.
+
+## Verification gate
+
+Before evaluation, a human must attest in the input that the dataset, license, adjustments, candle finality, and complete exchange-session calendar have each been independently verified. Every item must be the JSON boolean `true`; missing, false, or unrecognized values return `insufficient data` without performance results. This is an assertion by the person preparing the input, not verification by the evaluator. A supplied calendar and its candles can both omit a session without the program detecting it. The human must check completeness against an authoritative exchange calendar and verify the other claims independently. Even an attested input is rejected if a candle is missing from the supplied calendar or otherwise invalid.

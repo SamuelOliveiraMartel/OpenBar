@@ -1,7 +1,8 @@
 import copy
+import datetime as dt
 import unittest
 
-from task1 import evaluate, period_result, prepare
+from task1 import evaluate, period_result
 
 
 def candle(day, opening, close, complete=True):
@@ -16,10 +17,74 @@ def fixture():
     rows = [candle(day, 100, close) for day, close in zip(days, [100, 110, 120, 90, 80, 100])]
     return {'sessions': days, 'candles': rows, 'provenance': {
         'instrument': 'SPY', 'source': 'synthetic', 'license': 'synthetic',
-        'adjustments': 'synthetic', 'calendar': 'synthetic', 'verification': 'synthetic'}}
+        'adjustments': 'synthetic', 'calendar': 'synthetic', 'verification': 'synthetic'},
+        'human_attestation': {key: True for key in ATTESTATION_FIELDS}}
+
+
+ATTESTATION_FIELDS = ('dataset', 'license', 'adjustments', 'candle_finality',
+                      'complete_exchange_session_calendar')
+
+
+def positive_fixture():
+    # Synthetic weekdays include holidays and are not a verified calendar.
+    start, end = dt.date(2019, 12, 30), dt.date(2024, 12, 31)
+    days = [(start + dt.timedelta(days=i)).isoformat()
+            for i in range((end - start).days + 1)
+            if (start + dt.timedelta(days=i)).weekday() < 5]
+    data = fixture()
+    data['sessions'] = days
+    data['candles'] = [candle(day, (100 + i * .01) * .99, 100 + i * .01)
+                       for i, day in enumerate(days)]
+    return data
 
 
 class Task1Tests(unittest.TestCase):
+    def test_unverified_positive_fixture_never_reports_performance(self):
+        data = positive_fixture()
+        for field in ATTESTATION_FIELDS:
+            for value in (None, False, 'true', 1):
+                with self.subTest(field=field, value=value):
+                    candidate = copy.deepcopy(data)
+                    candidate['human_attestation'][field] = value
+                    result = evaluate(candidate)
+                    self.assertEqual(result['outcome'], 'insufficient data')
+                    self.assertIsNone(result['periods'])
+                    self.assertEqual(result['evidence_for'], [])
+                    self.assertEqual(result['evidence_against'], [])
+        for field in ATTESTATION_FIELDS:
+            candidate = copy.deepcopy(data)
+            del candidate['human_attestation'][field]
+            self.assertEqual(evaluate(candidate)['outcome'], 'insufficient data')
+        for value in (None, False, 'verified', {}):
+            with self.subTest(attestation=value):
+                candidate = copy.deepcopy(data)
+                candidate['human_attestation'] = value
+                self.assertEqual(evaluate(candidate)['outcome'], 'insufficient data')
+        del data['human_attestation']
+        self.assertEqual(evaluate(data)['outcome'], 'insufficient data')
+
+    def test_incomplete_calendar_requires_explicit_attestation(self):
+        data = positive_fixture()
+        index = data['sessions'].index('2023-06-01')
+        data['sessions'].pop(index)
+        data['candles'].pop(index)
+        data['human_attestation']['complete_exchange_session_calendar'] = False
+        result = evaluate(data)
+        self.assertEqual(result['outcome'], 'insufficient data')
+        self.assertIsNone(result['periods'])
+        # A missing row against the supplied calendar is invalid even if attested.
+        data = positive_fixture()
+        data['candles'].pop(index)
+        with self.assertRaises(ValueError):
+            evaluate(data)
+
+    def test_attested_positive_fixture_can_be_evaluated(self):
+        result = evaluate(positive_fixture())
+        self.assertEqual(result['outcome'], 'consistent with hypothesis')
+        self.assertGreaterEqual(result['periods']['test']['10']['signals'], 100)
+        self.assertGreater(result['periods']['test']['10']['strategy_return'],
+                           result['periods']['test']['10']['benchmark_return'])
+
     def test_signal_uses_prior_closes_and_exits_same_day(self):
         data = fixture()
         rows, sessions = data['candles'], data['sessions']
@@ -57,7 +122,7 @@ class Task1Tests(unittest.TestCase):
         duplicate = copy.deepcopy(original); duplicate['sessions'][2] = duplicate['sessions'][1]; variants.append(duplicate)
         for data in variants:
             with self.subTest(data=data), self.assertRaises(ValueError):
-                prepare(data)
+                evaluate(data)
 
     def test_insufficient_signals_and_sensitivity(self):
         result = evaluate(fixture())

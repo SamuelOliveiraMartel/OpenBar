@@ -8,6 +8,8 @@ import sys
 PERIODS = {'development': ('2020-01-02', '2022-12-30'),
            'test': ('2023-01-03', '2024-12-31')}
 COSTS = (0, 10, 25)
+ATTESTATION_FIELDS = ('dataset', 'license', 'adjustments', 'candle_finality',
+                      'complete_exchange_session_calendar')
 
 
 def valid_price(value):
@@ -77,6 +79,12 @@ def period_result(sessions, rows, start, end, bps):
 
 
 def evaluate(data):
+    attestation = data.get('human_attestation') if isinstance(data, dict) else None
+    if not isinstance(attestation, dict) or not all(attestation.get(field) is True for field in ATTESTATION_FIELDS):
+        return {'purpose': 'research_only', 'outcome': 'insufficient data',
+                'periods': None, 'evidence_for': [], 'evidence_against': [],
+                'limitations': ['Human attestation of every required verification is missing or unrecognized.',
+                                'The evaluator cannot independently verify the attestation.']}
     sessions, rows = prepare(data)
     periods = {name: {str(cost): period_result(sessions, rows, start, end, cost)
                       for cost in COSTS}
@@ -93,7 +101,7 @@ def evaluate(data):
                             (['Test return exceeds the benchmark.'] if test['signals'] >= 100 and test['strategy_return'] > test['benchmark_return'] else []),
             'evidence_against': (['Test return is not positive after base costs.'] if test['signals'] >= 100 and test['strategy_return'] <= 0 else []) +
                                 (['Test return does not exceed the benchmark.'] if test['signals'] >= 100 and test['strategy_return'] <= test['benchmark_return'] else []),
-            'limitations': ['Conditional on independent verification of data, calendar, adjustments, finality and license; metadata is not proof.',
+            'limitations': ['Human attestation and provenance are not independently verified by the evaluator.',
                             'Daily-close drawdown excludes intraday losses. Modeled fills, costs, taxes and liquidity may differ from reality.',
                             'One fixed historical comparison is descriptive and does not establish a future edge.']}
 

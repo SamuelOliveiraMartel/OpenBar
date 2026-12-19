@@ -47,3 +47,19 @@ The fixed hypothesis, decision criterion, data requirements, costs, and chronolo
 `python research/task1.py path/to/verified-data.json` runs offline. Its input is an object with `provenance` (nonempty `instrument`, `source`, `license`, `adjustments`, `calendar`, `verification` strings; instrument must be `SPY`), `sessions` (ordered ISO date strings from 2019-12-30 through 2024-12-31), and `candles` (one object per session with matching `date`, numeric `open`, `high`, `low`, `close`, and `complete: true`). The session list must be independently checked against the exchange calendar, including holidays and missing sessions. The script checks rows against the supplied list but cannot establish that the list itself is complete or that provenance, license, finality or adjustments are true. Human verification of those requirements is mandatory before running a historical evaluation. Unverified chart snapshots and Yahoo TQGD data are not suitable input. Keep licensed data and private provenance outside the repository.
 
 The evaluator rejects missing rows, invalid prices, missing completion, and disordered dates. It reports both periods, costs of 0, 10 and 25 basis points per side, sample size, benchmark, daily-close drawdowns, and a descriptive outcome. The evaluator is not an order system and no result is personalized advice.
+
+The input also requires a `human_attestation` object. Only after personally verifying each item should the preparer supply:
+
+```json
+{
+  "human_attestation": {
+    "dataset": true,
+    "license": true,
+    "adjustments": true,
+    "candle_finality": true,
+    "complete_exchange_session_calendar": true
+  }
+}
+```
+
+These fields attest that the dataset and its rights, adjustment basis, completed candles, and complete exchange-session calendar have been independently verified. Each value must be the JSON boolean `true`. Missing, false, or unrecognized values produce `insufficient data` and no performance results. The evaluator cannot independently validate the attestation. In particular, a calendar and candle list that both omit a session may pass structural checks if a human incorrectly attests to calendar completeness. Synthetic fixtures exercise the gate and do not validate a strategy.
