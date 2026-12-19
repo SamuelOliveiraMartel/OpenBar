@@ -13,8 +13,12 @@ ATTESTATION_FIELDS = ('dataset', 'license', 'adjustments', 'candle_finality',
 
 
 def valid_price(value):
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value) and value > 0)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and value > 0
+    except OverflowError:
+        return False
 
 
 def prepare(data):
