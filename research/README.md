@@ -39,3 +39,27 @@ go run ./cmd/yahoo-research -ticker TQGD.TO -interval 1h -captured-at 2026-12-18
 Use the actual response capture time, not the file-reading time. Keep response files outside the repository. The output is a separate Yahoo research snapshot, not the active chart or MCP bars. Matching tickers or times do not establish that it came from the same response as the chart. Each raw row has its open time in Unix milliseconds, nullable volume, availability reason, and the current session filter decision before aggregation or quote folding. Unknown means the filter decision cannot be determined from a response the chart would parse. Price-invalid rows have unknown filter decisions. Numeric zero means Yahoo supplied zero; it does not establish the reason, accuracy, or absence of trading. No volume totals are calculated. Source accuracy, delay, freshness, completion and independence are not verified.
 
 The ticker, requested Yahoo response interval, and capture time are supplied by the user; the ticker and capture time are not verified against the response. Use the interval requested from Yahoo, which may differ from a grouped chart interval. The decoder requires a supported interval and rejects missing or mismatched response granularity, treating 60m and 1h as equivalent. Session decisions describe the current volume-based filter only, conditional on other chart-parser preconditions being satisfied. They do not guarantee a row appears in the final chart.
+
+## Research Task 1
+
+The fixed hypothesis, decision criterion, data requirements, costs, and chronological split were recorded in [TASK1.md](TASK1.md) before examining historical results. The present result is **insufficient data**: no verified, appropriately licensed historical input and session calendar were supplied. The synthetic tests do not validate a strategy.
+
+`python research/task1.py path/to/verified-data.json` runs offline. Its input is an object with `provenance` (nonempty `instrument`, `source`, `license`, `adjustments`, `calendar`, `verification` strings; instrument must be `SPY`), `sessions` (ordered ISO date strings from 2019-12-30 through 2024-12-31), and `candles` (one object per session with matching `date`, numeric `open`, `high`, `low`, `close`, and `complete: true`). The session list must be independently checked against the exchange calendar, including holidays and missing sessions. The script checks rows against the supplied list but cannot establish that the list itself is complete or that provenance, license, finality or adjustments are true. Human verification of those requirements is mandatory before running a historical evaluation. Unverified chart snapshots and Yahoo TQGD data are not suitable input. Keep licensed data and private provenance outside the repository.
+
+The evaluator rejects missing rows, invalid prices, missing completion, and disordered dates. It reports both periods, costs of 0, 10 and 25 basis points per side, sample size, benchmark, daily-close drawdowns, and a descriptive outcome. The evaluator is not an order system and no result is personalized advice.
+
+The input also requires a `human_attestation` object. Only after personally verifying each item should the preparer supply:
+
+```json
+{
+  "human_attestation": {
+    "dataset": true,
+    "license": true,
+    "adjustments": true,
+    "candle_finality": true,
+    "complete_exchange_session_calendar": true
+  }
+}
+```
+
+These fields attest that the dataset and its rights, adjustment basis, completed candles, and complete exchange-session calendar have been independently verified. Each value must be the JSON boolean `true`. Missing, false, or unrecognized values produce `insufficient data` and no performance results. The evaluator cannot independently validate the attestation. In particular, a calendar and candle list that both omit a session may pass structural checks if a human incorrectly attests to calendar completeness. Synthetic fixtures exercise the gate and do not validate a strategy.
