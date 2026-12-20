@@ -188,3 +188,20 @@ func TestTorontoSearchWithUSDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestTorontoSearchKeepsPopularUSSymbol(t *testing.T) {
+	a := testApp()
+	in, ok := market.InstrumentOf("TSX:AAPL")
+	if !ok {
+		t.Fatal("missing Toronto instrument")
+	}
+	a.usFound["AAPL"] = []market.Instrument{in}
+	var us, toronto bool
+	for _, hit := range a.stocksFor("AAPL") {
+		us = us || hit.ID == "US:AAPL"
+		toronto = toronto || hit.ID == "TSX:AAPL"
+	}
+	if !us || !toronto {
+		t.Fatalf("same-code stocks: US=%v Toronto=%v", us, toronto)
+	}
+}
