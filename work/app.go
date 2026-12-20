@@ -38,6 +38,7 @@ const (
 	dragSep      // the line above an indicator's pane
 	dragPaneAxis // an indicator's pane's price axis
 	dragMeasure  // the measure being stretched
+	dragPaper    // a paper position's stop-loss or take-profit (grab)
 )
 
 // application is the window's state. Everything here belongs to the main
@@ -45,15 +46,16 @@ const (
 type application struct {
 	chartContext *ui.Context
 	bin          market.Binance
-	yahoo        market.Yahoo     // CME futures and US stocks
-	tv           market.TVScan    // the market map's boards and logos
-	east         market.Eastmoney // the search by Chinese names
-	oanda        market.Oanda     // OANDA's account: forex, metals and CFDs
-	bq           market.Biquote   // biquote.io: forex, metals and CFDs, and coins
-	tq           *market.TqSdk    // China's futures, with a 快期 account
-	postModel    func(func())     // dispatch on the main thread without requesting a window frame
-	post         func(func())     // runs fn on the main thread
-	spawn        func(func())     // starts background work; the tests drop it
+	yahoo        market.Yahoo      // CME futures and US stocks
+	tv           market.TVScan     // the market map's boards and logos
+	east         market.Eastmoney  // the search by Chinese names
+	oanda        market.Oanda      // OANDA's account: forex, metals and CFDs
+	bq           market.Biquote    // biquote.io: forex, metals and CFDs, and coins
+	tq           *market.TqSdk     // China's futures, with a 快期 account
+	twelve       market.TwelveData // the pairs and the late markets, with the user's key in use
+	postModel    func(func())      // dispatch on the main thread without requesting a window frame
+	post         func(func())      // runs fn on the main thread
+	spawn        func(func())      // starts background work; the tests drop it
 	file         string
 	set          settings
 	// saveErr is why the settings last failed to save, "" once they do;
@@ -99,25 +101,28 @@ type application struct {
 	clock                                 int64   // Binance's clock minus this machine's, ms
 
 	// The watchlist and the search.
-	infos     map[string]market.Symbol
-	quotes    map[string]market.Ticker
-	all       []market.Ticker
-	allState  int             // 0 not asked, 1 loading, 2 loaded, 3 failed
-	perps     []market.Ticker // every perpetual, for the search
-	perpState int             // as allState
-	others    []market.Ticker // the other exchanges' markets, for the search
-	query     string          // what is typed in the search box
-	qb        searchBox       // the box's caret, selection and composition
-	stopWatch context.CancelFunc
-	icons     icons                          // the coins' icons
-	usFound   map[string][]market.Instrument // Yahoo's US and Toronto stock results, by query
-	usNames   map[string]string              // the stocks' names, from those answers
-	usAsking  string                         // the query being asked
-	zhFound   map[string][]market.Instrument // what Eastmoney's search found for queries in Chinese, by query
-	zhNames   map[string]string              // the US stocks' Chinese names, from those answers
-	zhAsking  string                         // the query being asked
-	us        stockDir                       // the US stocks and ETFs, from Nasdaq's list
-	nse       stockDir                       // India's NSE shares, from the NSE's list
+	infos          map[string]market.Symbol
+	quotes         map[string]market.Ticker
+	all            []market.Ticker
+	allState       int             // 0 not asked, 1 loading, 2 loaded, 3 failed
+	perps          []market.Ticker // every perpetual, for the search
+	perpState      int             // as allState
+	others         []market.Ticker // the other exchanges' markets, for the search
+	query          string          // what is typed in the search box
+	qb             searchBox       // the box's caret, selection and composition
+	stopWatch      context.CancelFunc
+	icons          icons // the coins' icons
+	klines         klineCache
+	stopKlineCache context.CancelFunc
+	klineView      klineCacheView
+	usFound        map[string][]market.Instrument // Yahoo's stock results, by query
+	usNames        map[string]string              // the stocks' names, from those answers
+	usAsking       string                         // the query being asked
+	zhFound        map[string][]market.Instrument // what Eastmoney's search found for queries in Chinese, by query
+	zhNames        map[string]string              // the US stocks' Chinese names, from those answers
+	zhAsking       string                         // the query being asked
+	us             stockDir                       // the US stocks and ETFs, from Nasdaq's list
+	nse            stockDir                       // India's NSE shares, from the NSE's list
 	// oandaList are the markets the OANDA account has, read with its token;
 	// oandaKinds is the section of the search each is filed under.
 	oandaList    []market.Instrument
@@ -127,12 +132,18 @@ type application struct {
 	oandaGen     int // grows when the account changes; a load from before it is dropped
 	oandaFailed  time.Time
 	oandaFetch   func(context.Context) ([]byte, error)
-	bqList       []market.Instrument // biquote's markets, quoted in the last week
-	bqByID       map[string]int      // where in bqList each ID is
-	bqKinds      map[string]string   // each of them's section in the search: bq_forex…
-	bqLoading    bool
-	bqFailed     time.Time // when the list last did not come
-	bqFetch      func(context.Context) ([]byte, error)
+	// exnessList are the instruments the Exness trading account may trade,
+	// read with its API key: see exness_feed.go.
+	exnessList    []market.Instrument
+	exnessByID    map[string]int
+	exnessLoading bool
+	exnessGen     int                 // grows as the account changes; a load from before it is dropped
+	bqList        []market.Instrument // biquote's markets, quoted in the last week
+	bqByID        map[string]int      // where in bqList each ID is
+	bqKinds       map[string]string   // each of them's section in the search: bq_forex…
+	bqLoading     bool
+	bqFailed      time.Time // when the list last did not come
+	bqFetch       func(context.Context) ([]byte, error)
 	// The search's instrument lists, cached on disk so it works before they
 	// come. The fetchers are fields so it can be tested without a network.
 	allFetch, perpFetch, othersFetch func(context.Context) ([]market.Ticker, error)
@@ -145,10 +156,13 @@ type application struct {
 	found                            foundCache
 	dayOpens                         map[string]dayOpen  // Binance's markets' prices as the day began, by symbol
 	ext                              map[string]extState // US stocks' pre-market and after-hours prices, by symbol
+	watchExt                         watchExt            // the watchlist's, for its Ext column
 	paper                            paperForm           // the live paper trading bar's order being made
 	trading                          tradingState
 	realTrade                        realTradingState
 	autoAccounts                     map[string]*autoAccountState // strategy accounts, keyed by profile ID
+	secFeeds                         map[string]*securityFeed     // request.security's bars of other markets and bar sizes, by "symbol interval"
+	secRev                           int                          // grows as any of them changes
 
 	searchIdx         int
 	searchReveal      bool
@@ -181,6 +195,7 @@ type application struct {
 	textMenu           bool
 	lineMenu, projMenu bool
 	brushMenu, fibMenu bool // and those under 画笔 and 斐波那契回撤
+	magnetMenu         bool // the magnet's: weak, strong, to indicators
 	// The object tree: open.
 	treeOpen bool
 
@@ -238,9 +253,12 @@ type application struct {
 	before           style
 	oandaBefore      oandaSettings // the OANDA account as the settings opened, for 取消
 	beforeTq         [2]string
+	twelveBefore     twelveSettings // the Twelve Data account as the settings opened, for 取消
+	twelveCheck      twelveCheck
 	beforeAPI        bool
 	beforeAPIPort    int
 	apiPortInput     string
+	klineCacheInput  string
 	settingsRevision int
 
 	// The settings dialog's 下单确认 switches are inverted from the stored
@@ -296,6 +314,16 @@ type application struct {
 	notesFocus bool
 	noteID     int64
 
+	// The chart's sharing, its market's news and the week's economic
+	// calendar: see share.go, news.go and calendar.go.
+	sharing shareState
+	news    newsState
+	cal     calendarState
+
+	// Scripts taken from a link: see script_import.go.
+	urlImport scriptImport
+	scripts   *scriptFetcher
+
 	// Loopback-only local AI / agent HTTP JSON bridge: see agent_api.go.
 	api     *localAPIServer
 	apiErr  string
@@ -341,9 +369,10 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 	tq.SetLogin(set.TqUser, set.TqPass)
 	a := &application{
 		bin: bin, yahoo: market.NewYahoo(bin.HTTP), east: market.Eastmoney{HTTP: bin.HTTP}, tv: market.TVScan{HTTP: bin.HTTP},
-		oanda: market.Oanda{HTTP: bin.HTTP, Token: set.Oanda.Token, Account: set.Oanda.Account, Live: set.Oanda.Live},
-		bq:    market.Biquote{HTTP: bin.HTTP},
-		tq:    tq, post: post, file: file, set: set,
+		oanda:  market.Oanda{HTTP: bin.HTTP, Token: set.Oanda.Token, Account: set.Oanda.Account, Live: set.Oanda.Live},
+		bq:     market.Biquote{HTTP: bin.HTTP},
+		twelve: market.TwelveData{HTTP: bin.HTTP, Key: set.TwelveData.key()},
+		tq:     tq, post: post, file: file, set: set,
 		usFound: map[string][]market.Instrument{}, usNames: map[string]string{}, dayOpens: map[string]dayOpen{}, ext: map[string]extState{},
 		zhFound: map[string][]market.Instrument{}, zhNames: map[string]string{},
 		us: stockDir{file: "us-symbols.txt", parse: market.ParseUSList,
@@ -365,6 +394,9 @@ func newApplication(set settings, file string, bin market.Binance, post func(fun
 		indAlertSeen:   map[int64]bool{},
 		indAlertSeries: map[int64]*series{},
 		webhookHTTP:    &http.Client{Timeout: 15 * time.Second},
+		scripts:        newScriptFetcher(),
+		news:           newsState{HTTP: bin.HTTP, URL: yahooNewsURL},
+		cal:            calendarState{HTTP: bin.HTTP, URL: calendarURL},
 		notifyDesktop:  func(string, string) {},
 		copyText:       func(string) {},
 		copyImage:      func([]byte) error { return errors.New("no clipboard") },
@@ -432,6 +464,7 @@ func maxDrawingID(all map[string][]drawing) (id int64) {
 }
 
 func (a *application) start() {
+	a.startKlineCache()
 	// A day-old price step is still right. Load them before the charts and
 	// the quotes start so neither asks the exchange for symbols we know.
 	if refresh := a.loadSymbolInfoCache(); len(refresh) > 0 {
@@ -458,6 +491,7 @@ func (a *application) start() {
 	a.loadStocks()
 	a.loadOanda()
 	a.loadBiquote()
+	a.loadExness()
 	a.loadIcons(false)
 	a.spawn(a.syncClock)
 	a.watchUpdates()
@@ -519,6 +553,9 @@ func (a *application) openHiddenTabs() {
 
 // shutdown cancels background scans, compare streams, order book polling, and the local API server when the window closes.
 func (a *application) shutdown() {
+	if a.stopKlineCache != nil {
+		a.stopKlineCache()
+	}
 	for _, cl := range a.allCells() {
 		a.on(cl, a.park)
 	}
@@ -550,6 +587,7 @@ func (a *application) refreshQuoteContext() {
 	maps.DeleteFunc(a.dayOpens, func(_ string, o dayOpen) bool { return o.day != day })
 	a.askDayOpens(syms)
 	a.askExtended(sym)
+	a.askWatchExt()
 	const extLimit = 128
 	if len(a.ext) > extLimit {
 		keep := make(map[string]bool, len(syms))
@@ -567,6 +605,7 @@ func (a *application) refreshQuoteContext() {
 // dialog is open the chart is saved as it was: what the dialog shows is
 // 确认's to keep.
 func (a *application) save() {
+	a.syncKlinePolicy()
 	a.syncIndicatorAlerts()
 	if a.chartContext != nil {
 		a.refreshQuoteContext()
@@ -647,19 +686,26 @@ func (a *application) open(sym, iv string) {
 	if secondsKey(iv) && !a.hasSeconds(sym) { // a market without seconds' bars shows minutes'
 		iv = "1m"
 	}
+	// A replay of the market left, or come to, is followed or let go of.
+	defer a.syncReplays()
 	a.park()
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	if sym != a.symbol { // undo stays with the market it was done on
 		a.undo, a.redo, a.lastEdit = nil, nil, ""
 	}
+	var replay replayState // a replay is of the market it cut, kept to another bar size of it
+	if sym == a.symbol && iv != a.interval && a.replay.active && a.replay.lead == nil {
+		replay = a.carriedReplay(iv)
+	}
 	a.symbol, a.interval = sym, iv
 	a.bars, a.loading, a.older, a.atStart, a.err, a.stream, a.drag = nil, true, false, false, "", connecting, dragNone
-	a.replay, a.ruler, a.glide = replayState{}, ruler{}, glide{} // a replay is of the bars it cut
+	a.replay, a.ruler, a.glide = replay, ruler{}, glide{}
 	// Held, the axis is fixed with no range yet: the first frame with bars gives it.
 	a.scale = prices{manual: a.set.Chart.HoldScale}
 	clear(a.paneViews)
 	a.sel, a.creating = 0, nil
 	a.olderFailed = time.Time{}
+	a.resetPineHistory()
 	a.pendingFit, a.gotoAt = "", 0
 	a.view.offset = a.home()
 	beforeCompares := len(a.compares)
@@ -676,16 +722,33 @@ func (a *application) open(sym, iv string) {
 		a.syncGEX()
 	}
 	key := a.feedKey(sym, iv)
-	if a.joinFeed(key) {
+	cacheDeleted := false
+	var cacheGroup uint64
+	if a.icons.dir != "" {
+		source, kind, profile := a.klineProfile(sym)
+		cacheKey := klineCacheKey{Source: source, Market: kind, Symbol: sym, Interval: intradayOf(iv), Profile: profile}
+		root := filepath.Join(a.icons.dir, "klines")
+		cacheDeleted = a.klines.wasCached(cacheKey, root) && !a.klines.has(cacheKey, root)
+		cacheGroup = a.klines.ticket(cacheKey.group()).Group
+		if existing := a.feeds[key]; existing != nil && existing.cacheGroup != cacheGroup {
+			cacheDeleted = true
+		}
+	}
+	if !cacheDeleted && a.joinFeed(key) {
+		if a.share.preview && a.replay.restoring() { // cut once the live bars come, as for its own feed
+			a.bars, a.loading = nil, true
+		} else {
+			a.resumeReplay()
+		}
 		return
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	f := &sharedFeed{key: key, stop: stop, cells: []*cell{a.cell}}
+	f := &sharedFeed{key: key, stop: stop, cells: []*cell{a.cell}, cacheGroup: cacheGroup}
 	a.feeds[key], a.share = f, f
 	feed := a.barFeed(sym)
 	_, known := a.infos[sym]
 	a.spawn(func() { a.feed(ctx, f, feed, sym, iv, !known) })
-	if fu, ok := feed.(market.Funder); ok && market.IsPerp(sym) {
+	if fu, ok := a.barFeedOf(sym).(market.Funder); ok && market.IsPerp(sym) {
 		a.spawn(func() { a.followFunding(ctx, f, fu, sym) })
 	}
 }
@@ -754,33 +817,73 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 	if needInfo {
 		go a.lookup(ctx, []string{sym})
 	}
-	bars, err := feed.Klines(ctx, sym, iv, 0, firstPageBars)
+	previewed := false
+	bars, err := initialKlines(ctx, feed, sym, iv, firstPageBars, func(cached []market.Bar) {
+		previewed = true
+		a.postStream(sym, nil, func() {
+			f.preview = true
+			page := &feedPage{bars: cached}
+			a.each(f, func() {
+				a.feedPage = page
+				if a.replay.restoring() { // its cut waits for the live bars: the cached go past it
+					return
+				}
+				a.bars, a.loading, a.atStart = page.bars, false, len(cached) < firstPageBars
+				a.historyChanged()
+			})
+		})
+	})
 	if ctx.Err() != nil {
 		return
 	}
+	initialBars, initialErr := bars, err
 	a.postStream(sym, nil, func() {
-		if err != nil && a.feeds[f.key] == f {
+		if previewed && initialErr != nil {
+			a.each(f, func() { a.stream = reconnecting })
+			return
+		}
+		if initialErr != nil && a.feeds[f.key] == f {
 			delete(a.feeds, f.key)
 		}
-		page := &feedPage{bars: slices.Clone(bars)}
+		if previewed {
+			a.refreshPreview(f, initialBars, sym, iv)
+			return
+		}
+		page := &feedPage{bars: slices.Clone(initialBars)}
 		a.each(f, func() {
 			a.loading = false
-			if err != nil {
-				a.err = shorten(errText(err), 160)
+			if initialErr != nil {
+				a.err = shorten(errText(initialErr), 160)
 				return
 			}
-			a.feedPage, a.bars, a.atStart = page, page.bars, len(bars) < firstPageBars
+			a.feedPage, a.bars, a.atStart = page, page.bars, len(initialBars) < firstPageBars
+			a.resumeReplay()
 			a.historyChanged()
 			if a.cell == a.activeCell() {
 				a.strategySignalHook()
 			}
 		})
-		if err == nil {
-			a.seedIndicatorAlerts(sym, iv, bars)
+		if initialErr == nil {
+			a.seedIndicatorAlerts(sym, iv, initialBars)
 		}
 	})
-	if err != nil {
+	if err != nil && !previewed {
 		return
+	}
+	for wait := time.Second; previewed && (err != nil || len(bars) == 0); wait = min(wait*2, 30*time.Second) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		bars, err = initialKlines(ctx, feed, sym, iv, firstPageBars, nil)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil && len(bars) > 0 {
+			got := bars
+			a.postStream(sym, nil, func() { a.refreshPreview(f, got, sym, iv) })
+		}
 	}
 	pause := time.Second
 	for {
@@ -824,12 +927,52 @@ func (a *application) feed(ctx context.Context, f *sharedFeed, feed market.Feed,
 		case <-time.After(pause):
 		}
 		pause = min(pause*2, 30*time.Second)
-		if got, err := feed.Klines(ctx, sym, iv, 0, 1000); err == nil && len(got) > 0 {
+		got, err := initialKlines(ctx, feed, sym, iv, fullPageBars, nil)
+		if err == nil && len(got) > 0 {
 			a.postStream(sym, nil, func() {
 				a.receiveBars(f, got, true)
 			})
 		}
 	}
+}
+
+func (a *application) refreshPreview(f *sharedFeed, bars []market.Bar, sym, iv string) {
+	if len(bars) == 0 {
+		return
+	}
+	a.each(f, func() {
+		if a.feedPage != nil && revisedKlines(a.feedPage.bars, bars) { // the cached are of another adjustment
+			a.feedPage.bars = nil
+		}
+	})
+	a.receiveBars(f, bars, true)
+	f.preview = false
+	a.each(f, func() {
+		a.err, a.loading = "", false
+		a.historyChanged()
+		if a.cell == a.activeCell() {
+			at := a.autoState()
+			live, _ := a.displayBarsOf(a.live())
+			closed, _, _ := a.closedBarTimesOf(live)
+			at.SignalT = max(at.SignalT, closed)
+		}
+	})
+	for _, run := range a.allAutoRuns() {
+		if !run.On {
+			continue
+		}
+		cl := a.autoRunCell(run)
+		if cl == nil || cl.share != f {
+			continue
+		}
+		a.expireAutoQueue(run, lang.T("策略数据已重新同步，等待中的信号未下单"))
+		closed, _, ok := a.runBarTimes(run)
+		run.resync = !ok
+		if ok {
+			run.LastBarT = max(run.LastBarT, closed)
+		}
+	}
+	a.seedIndicatorAlerts(sym, iv, bars)
 }
 
 // receiveBars merges each feed-owned page once. A cell that loaded an older
@@ -846,7 +989,17 @@ func (a *application) receiveBars(f *sharedFeed, got []market.Bar, refetch bool)
 			}
 		}
 	}
+	pageSize := fullPageBars
+	if f.preview {
+		pageSize = firstPageBars
+	}
 	f.revision++
+	reset := false
+	defer func() {
+		if reset { // a replay ended by the refetch: the charts following it, or one that followed, sync again
+			a.syncReplays()
+		}
+	}()
 	for _, c := range f.cells {
 		a.on(c, func() {
 			p := c.feedPage
@@ -859,11 +1012,16 @@ func (a *application) receiveBars(f *sharedFeed, got []market.Bar, refetch bool)
 				}
 				p.update(f.revision, got, refetch)
 				switch {
+				case p.reset && c.replay.restoring(): // a timeframe switched to in a replay
+					c.replay.full, c.atStart = p.bars, len(got) < pageSize
+					a.restoreReplay()
 				case p.reset:
+					reset = reset || c.replay.active
 					c.replay, c.glide = replayState{}, glide{}
-					c.bars, c.atStart, c.view.offset = p.bars, len(got) < 1000, a.home()
+					c.bars, c.atStart, c.view.offset = p.bars, len(got) < pageSize, a.home()
 				case c.replay.active:
 					c.replay.full = p.bars
+					a.restoreReplay()
 				default:
 					c.bars = p.bars
 					a.scrollAfterMerge(p.added, bricks[c])
@@ -882,6 +1040,7 @@ func (a *application) receiveBars(f *sharedFeed, got []market.Bar, refetch bool)
 func (a *application) addBars(got []market.Bar) {
 	if a.replay.active {
 		a.replay.full, _ = merge(a.replay.full, got)
+		a.restoreReplay()
 		return
 	}
 	renkoScrolled := a.view.offset < 0 && a.set.Chart.Type == "renko"
@@ -944,12 +1103,17 @@ func (a *application) loadOlder() {
 	a.older = true
 	c, ctx, gen, sym, iv, end, feed := a.cell, a.ctx, a.gen, a.symbol, a.interval, a.bars[0].T-1, a.barFeed(a.symbol)
 	a.spawn(func() {
-		got, err := feed.Klines(ctx, sym, iv, end, 1000)
+		got, err := feed.Klines(ctx, sym, iv, end, fullPageBars)
 		a.postStream(sym, c, func() {
 			if gen != c.gen {
 				return
 			}
 			a.on(c, func() {
+				if len(a.bars) == 0 || a.bars[0].T != end+1 {
+					a.older = false
+					a.historyChanged()
+					return
+				}
 				a.olderCame(got, err)
 
 			})
@@ -1026,7 +1190,7 @@ func (a *application) watchQuotes() {
 	if len(missing) > 0 {
 		a.spawn(func() { a.lookup(ctx, missing) })
 	}
-	for _, group := range byFeed(list) {
+	for _, group := range a.feedGroups(list) {
 		feed := a.feedOf(group[0])
 		a.spawn(func() { a.follow(ctx, feed, group) })
 	}
@@ -1104,7 +1268,7 @@ func (a *application) foundFor(query string) *foundCache {
 	if !f.done || f.q != q || f.gen != a.searchGen || !slices.Equal(f.watch, watch) {
 		pairs := slices.Concat(a.all, a.perps, a.others)
 		if q == "" {
-			hits := browseHits(pairs, watch, a.oandaList, a.bqList)
+			hits := browseHits(pairs, watch, a.oandaList, a.bqList, a.exnessList)
 			*f = foundCache{done: true, gen: a.searchGen, watch: slices.Clone(watch), hits: hits, groups: groupHits(hits, a.oandaKinds, a.bqKinds)}
 			return f
 		}
@@ -1115,29 +1279,32 @@ func (a *application) foundFor(query string) *foundCache {
 		if in, ok := market.B3Share(q); ok { // a B3 ticker: petr4
 			local = slices.Concat(local, []market.Instrument{in})
 		}
-		hits := searchAll(q, pairs, slices.Concat(local, a.oandaList, a.bqList, a.nse.list), a.stocksFor(q), a.zhFound[q], math.MaxInt)
+		if in, ok := market.EuShare(q); ok { // a European ticker: sap.de, XETR:SAP
+			in.Alias = q // found by the ticker as it was written
+			local = slices.Concat(local, []market.Instrument{in})
+		}
+		hits := searchAll(q, pairs, slices.Concat(local, a.oandaList, a.bqList, a.exnessList, a.nse.list), a.stocksFor(q), a.zhFound[q], math.MaxInt)
 		*f = foundCache{done: true, q: q, gen: a.searchGen, hits: hits, groups: groupHits(hits, a.oandaKinds, a.bqKinds)}
 	}
 	return f
 }
 
-// stocksFor combines the US directory with Toronto results from Yahoo.
-// Before the US directory loads, Yahoo results also supplement popular US listings.
+// stocksFor is the stocks the search looks through: Nasdaq's list, or
+// until it is in, the popular ones and what Yahoo found for q; and the
+// shares and funds of other exchanges found for q (Europe's, Tokyo's).
 func (a *application) stocksFor(q string) []market.Instrument {
-	var us, toronto []market.Instrument
+	var us, abroad []market.Instrument
 	for _, in := range a.usFound[q] {
-		if in.Venue == "TSX" {
-			toronto = append(toronto, in)
-		} else {
+		if market.IsUSStock(in.ID) {
 			us = append(us, in)
+		} else {
+			abroad = append(abroad, in)
 		}
 	}
 	if a.us.list != nil {
-		us = a.us.list
-	} else {
-		us = market.WithPopular(us)
+		return slices.Concat(a.us.list, abroad)
 	}
-	return slices.Concat(us, toronto)
+	return slices.Concat(market.WithPopular(us), abroad)
 }
 
 // loadSymbolInfoCache puts yesterday's price steps in place before the first
@@ -1370,8 +1537,11 @@ func (a *application) loadBiquote() {
 	})
 }
 
-// searchUS asks Yahoo for the US stocks query names, a moment after the
-// typing stops, while Nasdaq's list is not in. Answers are kept by query.
+// searchUS asks Yahoo for the US stocks and the European shares query
+// names, a moment after the typing stops, while Nasdaq's list is not in, or
+// once it is, for a query nothing on the computer finds (nestle, adyen); and
+// Twelve Data's search too, with the user's key in use. Answers are kept by
+// query.
 func (a *application) searchUS(query string) {
 	q := strings.TrimSpace(query)
 	if q == "" || a.usFound[q] != nil || a.usAsking == q {
@@ -1388,10 +1558,21 @@ func (a *application) searchUS(query string) {
 				}
 				return
 			}
+			td := a.twelve
 			a.spawn(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 				defer cancel()
 				found, err := a.yahoo.Search(ctx, q)
+				if td.Key != "" {
+					if more, terr := td.Search(ctx, q); terr == nil {
+						for _, in := range more {
+							if !slices.ContainsFunc(found, func(f market.Instrument) bool { return f.ID == in.ID }) {
+								found = append(found, in)
+							}
+						}
+						err = nil
+					}
+				}
 				a.post(func() {
 					defer a.publishUI()
 					if a.usAsking == q {
@@ -1529,13 +1710,16 @@ var popularByID = func() map[string]market.Instrument {
 // localMarkets are the markets the search finds without asking anyone,
 // beside the pairs and the stocks: the futures, the currency pairs and the
 // indices, by code and by Chinese name.
-var localMarkets = slices.Concat(market.Futures, market.CnFutures, market.Forex, market.Indices)
+var localMarkets = slices.Concat(market.Futures, market.CnFutures, market.Forex, market.Indices, market.Europe)
 
-// feedOf is where sym's bars come from: Yahoo for CME futures, US, Korean
+// feedOf is where sym's bars come from: Twelve Data, with the user's key,
+// for the pairs and the markets Yahoo has late; Yahoo for CME futures, US, Korean
 // and Japanese stocks, the VIX, the Nikkei 225 and currency pairs, Eastmoney for A shares and Hong
 // Kong's, Shinnytech's (TqSdk) for China's futures, its exchange for a coin's.
 func (a *application) feedOf(sym string) market.Feed {
 	switch {
+	case a.twelveServes(sym):
+		return a.twelve
 	case market.IsYahoo(sym):
 		return a.yahoo
 	case market.IsEastmoney(sym):
@@ -1546,16 +1730,28 @@ func (a *application) feedOf(sym string) market.Feed {
 		return a.oanda
 	case market.IsBiquote(sym):
 		return a.bq
+	case market.IsExness(sym):
+		return a.exnessFeed()
 	}
 	ex, _ := market.ExchangeOf(sym)
 	return ex.Feed(a.bin.HTTP, sym)
 }
 
 // hasSeconds is whether sym's feed has bars of seconds: Binance's spot
-// pairs alone, of all the feeds, have them (#113).
+// pairs, China's futures once a 快期 account opens Shinnytech's (TqSdk)
+// to them, which sends bars of any number of seconds (#113), and Exness's
+// markets, whose candles start at S1, S5 and S15 (#112).
 func (a *application) hasSeconds(sym string) bool {
-	_, ok := a.feedOf(sym).(market.Binance)
-	return ok
+	if market.IsExness(sym) {
+		return true
+	}
+	switch f := a.feedOf(sym).(type) {
+	case market.Binance:
+		return true
+	case *market.TqSdk:
+		return f.HasLogin()
+	}
+	return false
 }
 
 // secondsKey is whether key is a bar size of seconds.
@@ -1567,14 +1763,22 @@ func secondsKey(key string) bool {
 // barFeed is where sym's bars come from, asking for minutes in place of
 // 分时: its own bar size, and the feed as it is, for every other.
 func (a *application) barFeed(sym string) market.Feed {
-	return intradayFeedOf(a.barFeedOf(sym), a.interval)
+	f := a.barFeedOf(sym)
+	if a.icons.dir != "" {
+		a.syncKlinePolicy()
+		a.klines.setLimitMB(a.set.KlineCacheMB)
+		source, kind, profile := a.klineProfile(sym)
+		key := klineCacheKey{Source: source, Market: kind, Symbol: sym, Profile: profile}
+		f = &cachedBarFeed{Feed: f, cache: &a.klines, root: filepath.Join(a.icons.dir, "klines"), identity: key, ticket: a.klines.ticket(key.group())}
+	}
+	return intradayFeedOf(f, a.interval)
 }
 
 // barFeedOf is where sym's bars come from, as the chart shows them: a
 // future's in the regular trading hours only when the settings say. It reads
 // the settings, so it is called on the main thread and the feed handed on.
 func (a *application) barFeedOf(sym string) market.Feed {
-	if market.IsYahoo(sym) {
+	if market.IsYahoo(sym) && !a.twelveServes(sym) {
 		y := a.yahoo
 		y.RTH, y.ETH = a.set.FuturesRTH, a.set.StocksETH
 		return y
@@ -1608,6 +1812,8 @@ func byFeed(names []string) (groups [][]string) {
 			return "oanda"
 		case market.IsBiquote(n):
 			return "biquote"
+		case market.IsExness(n):
+			return "exness"
 		}
 		ex, _ := market.ExchangeOf(n)
 		if market.IsPerp(n) {
@@ -1623,7 +1829,7 @@ func byFeed(names []string) (groups [][]string) {
 	for _, ex := range market.Exchanges {
 		order = append(order, ex.Name, ex.Name+".P")
 	}
-	for _, s := range append(order, "yahoo", "east", "cnfuture", "oanda", "biquote") {
+	for _, s := range append(order, "yahoo", "east", "cnfuture", "oanda", "biquote", "exness") {
 		if g := by[s]; len(g) > 0 {
 			groups = append(groups, g)
 		}
@@ -1636,7 +1842,7 @@ func byFeed(names []string) (groups [][]string) {
 // disk, so lookups running at once never write the file over each other.
 func (a *application) lookup(ctx context.Context, names []string) {
 	var syms []market.Symbol
-	for _, group := range byFeed(names) {
+	for _, group := range a.feedGroups(names) {
 		feed := a.feedOf(group[0])
 		got, err := feed.Symbols(ctx, group...)
 		if err != nil && len(group) > 1 {
@@ -1907,6 +2113,9 @@ func (a *application) names(sym string) (base, quote string) {
 	if in, ok := market.InstrumentOf(sym); ok {
 		return in.Code, ""
 	}
+	if code, ok := strings.CutPrefix(sym, "EXNESS:"); ok { // the account's own code: XAUUSD, XAUUSDm
+		return code, ""
+	}
 	return splitPair(market.Code(sym)) // a perpetual: as its pair
 }
 
@@ -1949,6 +2158,9 @@ func (a *application) tick(sym string) float64 {
 	if i, ok := a.oandaByID[sym]; ok && a.oandaList[i].Tick > 0 {
 		return a.oandaList[i].Tick
 	}
+	if i, ok := a.exnessByID[sym]; ok && a.exnessList[i].Tick > 0 {
+		return a.exnessList[i].Tick
+	}
 	if i, ok := a.bqByID[sym]; ok && a.bqList[i].Tick > 0 {
 		return a.bqList[i].Tick // the search knows its markets' steps before they are opened
 	}
@@ -1963,6 +2175,12 @@ func (a *application) after(sym string) string {
 	_, quote := a.names(sym)
 	if market.IsPerp(sym) {
 		return suffix(quote) + " " + a.perpKind(sym)
+	}
+	if market.IsExness(sym) { // what the account calls it
+		if s, ok := a.infos[sym]; ok && s.Desc != "" {
+			return " " + s.Desc
+		}
+		return ""
 	}
 	if market.IsOanda(sym) { // what it is, as OANDA names it: "Gold/USD"
 		if s, ok := a.infos[sym]; ok && s.Desc != "" {
@@ -2011,10 +2229,7 @@ func (a *application) countsDown(ivMs int64) bool {
 }
 
 // delay is how late the market on the chart comes.
-func (a *application) delay() time.Duration {
-	in, _ := market.InstrumentOf(a.symbol)
-	return in.Delay
-}
+func (a *application) delay() time.Duration { return a.feedMeta(a.symbol).Delay }
 
 // dayOf is when the day holding a time began, for the day lines: a stock's
 // or a future's session (9:30 or 18:00 the evening before, New York time),
@@ -2049,11 +2264,14 @@ func (a *application) perpKind(sym string) string {
 	return lang.T("永续")
 }
 
-// venue is where sym trades, and how late its prices are, for the legend:
-// 上交所, 港交所, Cboe · 晚 15 分钟.
-func venue(sym string) string {
+// venue is where sym trades, what in, and how late its prices are, for the
+// legend: 上交所, 港交所, Cboe · 晚 15 分钟, Xetra · EUR · 晚 15 分钟.
+func (a *application) venue(sym string) string {
 	if market.IsOanda(sym) {
 		return "Oanda"
+	}
+	if market.IsExness(sym) {
+		return "Exness"
 	}
 	if market.IsBiquote(sym) {
 		return "Biquote"
@@ -2073,8 +2291,11 @@ func venue(sym string) string {
 	case in.Future && in.Venue != "":
 		where = lang.T(in.Venue)
 	}
-	if in.Delay > 0 {
-		return lang.F("%s · 晚 %d 分钟", where, int(in.Delay.Minutes()))
+	if in.Currency != "" {
+		where += " · " + in.Currency
+	}
+	if d := a.feedMeta(sym).Delay; d > 0 {
+		return lang.F("%s · 晚 %d 分钟", where, int(d.Minutes()))
 	}
 	return where
 }
@@ -2085,6 +2306,9 @@ func venue(sym string) string {
 func exchangeTag(sym string) string {
 	if market.IsOanda(sym) {
 		return "Oanda"
+	}
+	if market.IsExness(sym) {
+		return "Exness"
 	}
 	if market.IsBiquote(sym) {
 		return "Biquote"
@@ -2138,7 +2362,7 @@ func (a *application) intervalMs() int64 {
 // an exchange's throttle in the language shown, the rest as the source put
 // it.
 func errText(err error) string {
-	for _, known := range []error{market.ErrEastmoneyResting, market.ErrThrottled, market.ErrTqLogin, market.ErrTqRefused} {
+	for _, known := range []error{market.ErrEastmoneyResting, market.ErrThrottled, market.ErrTqLogin, market.ErrTqRefused, market.ErrTwelveKey, market.ErrTwelveCredits, market.ErrTwelvePlan} {
 		if errors.Is(err, known) {
 			return lang.T(known.Error())
 		}
